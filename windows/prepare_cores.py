@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import urllib.request
 import zipfile
 import zlib
@@ -16,7 +17,7 @@ SOURCES = {
     'aether': ('https://github.com/CluvexStudio/Aether/releases/download/v2.4.0/aether-windows-x86_64.zip',
         {'aether.exe':'aether.exe','pt/psiphon-tunnel-core.exe':'psiphon-tunnel-core.exe','pt/lyrebird.exe':'lyrebird.exe'}),
     'xray': ('https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-windows-64.zip',
-        {n:n for n in ['xray.exe','geoip.dat','geosite.dat']}),
+        {n:n for n in ['geoip.dat','geosite.dat']}),
     'sing-box': ('https://github.com/SagerNet/sing-box/releases/download/v1.12.12/sing-box-1.12.12-windows-amd64.zip',
         {'sing-box-1.12.12-windows-amd64/sing-box.exe':'sing-box.exe'}),
     'wintun': ('https://www.wintun.net/builds/wintun-0.14.1.zip',{'wintun/bin/amd64/wintun.dll':'wintun.dll'}),
@@ -51,6 +52,8 @@ def main():
         target.write_bytes(data)
     for name,expected in PINNED['files'].items():
         if digest(cores/name)!=expected:raise ValueError('Invalid resource: '+name)
+    import sys
+    subprocess.run([sys.executable,str(ROOT/'build_xray.py'),'--target','windows'],check=True)
     print('All Windows native cores verified.')
 
 if __name__=='__main__':main()

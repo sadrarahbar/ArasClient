@@ -1,0 +1,17 @@
+{
+  "arasclient": {
+    "tag": "v1.9.0",
+    "commit": "1b7664df49c9923a41877073c3cfba37d282e300"
+  },
+  "xray": {
+    "repository": "https://github.com/ArasTey/xray-core",
+    "ref": "aras-core-26.11.21",
+    "commit": "4040442cb483d6d563f6e3cbb2113f9fce346ad0",
+    "go_version": "1.27.4",
+    "archive_url": "https://codeload.github.com/ArasTey/xray-core/tar.gz/4040442cb483d6d563f6e3cbb2113f9fce346ad0",
+    "archive_sha256": "723c8f7d24dbd223f105f729913bbe541c5406a98212995260577e149e8c95c4"
+  },
+  "aether": "2.4.0",
+  "ui_baseline": "e8390b3",
+  "psiphon_servers_sha256": "7172d243515aa084dec5a62673ba5ae3e0e6ec8cd10e04bc1188ee5096de9303"
+}

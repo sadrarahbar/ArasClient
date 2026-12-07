@@ -9,11 +9,10 @@
     "aether.exe": "873c855b5ea9a4463ffc40f0e735c6e78ee3a87047ff5c4b4aa8004a223bf608",
     "psiphon-tunnel-core.exe": "a6fc6094e169b61eed5fb51f7267a8ee2c648765c3e1c9a6cd88affe63ab4f29",
     "lyrebird.exe": "7ccde802e4b9e9967255a63ae51cefb72418f99f15cdd7d50f8f4cb96e1105c7",
-    "xray.exe": "15c2d007954ac53ba69b80ec91242786b3c0b71d52649165b4ca1d5cc96ef8f1",
     "geoip.dat": "744c97b74c52bae2ac8664fef6ac481d7765cb8432a0df54f0368a88b9b4a354",
     "geosite.dat": "adf92de0cfc70e458b399f04c5f912bf42d115ed7e37281b30e2f1c68605e4e9",
     "sing-box.exe": "f1e6453b62482a95c9461d2c84d8e1a95567609f739adf6a1227a9b96c578747",
     "wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
-    "psiphon-servers.txt": "b607a9c66d3c54e13ef9d8476853bc03e9d296d80da94c5024080c338945bc0d"
+    "psiphon-servers.txt": "7172d243515aa084dec5a62673ba5ae3e0e6ec8cd10e04bc1188ee5096de9303"
   }
 }
