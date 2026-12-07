@@ -1,6 +1,5 @@
 package com.aras.client.util
 
-import com.aras.client.dto.entities.ProfileItem
 import java.util.Locale
 
 /**
@@ -158,14 +157,18 @@ object CountryResolver {
     }
 
     /**
-     * Card policy: the flag represents where the endpoint sits. A country
-     * measured by the connection test wins, then GeoIP, then provider naming.
+     * The country's name in [locale], for the connected bar: an IP API's English
+     * "Croatia" or a raw "HR" both read as the name the rest of the UI is written
+     * in. Provider text that maps to no country is handed back unchanged rather
+     * than dropped.
      */
-    fun resolveCardIso(
-        profile: ProfileItem,
-        geoIso: String,
-        testedCountry: String?,
-    ): String? = isoForCountry(testedCountry) ?: resolveIso(profile, geoIso, preferGeoIp = true)
+    fun displayName(country: String?, locale: Locale = Locale.getDefault()): String? {
+        val raw = country?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        val iso = isoForCountry(raw) ?: return raw
+        val name = Locale("", iso).getDisplayCountry(locale)
+        return name.ifBlank { raw }
+    }
 
     private fun normalizeIso(value: String): String? = value
         .trim()
@@ -184,24 +187,5 @@ object CountryResolver {
             .firstOrNull { (city, _) -> city in text }
             ?.let { return it.value }
         return null
-    }
-
-    private fun resolveIso(
-        profile: ProfileItem,
-        geoIso: String = "",
-        preferGeoIp: Boolean = false
-    ): String? {
-        val raw = "${profile.remarks} ${profile.description.orEmpty()}"
-
-        // 0) Cards and the connected profile prefer the resolved server-IP country.
-        val validGeoIso = normalizeIso(geoIso)
-        if (preferGeoIp && validGeoIso != null) return validGeoIso
-
-        // 1) Provider flag/country text remains the fallback when GeoIP is unavailable.
-        findFlag(raw).takeIf { it.isNotBlank() }?.let { return isoFromFlag(it) }
-        resolveCountryIso(raw)?.let { return it }
-
-        // 2) Server-IP lookup when the name carried no usable country hint.
-        return validGeoIso
     }
 }

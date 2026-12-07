@@ -1,19 +1,27 @@
 package com.aras.client.ui.main
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -37,16 +45,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -62,23 +67,32 @@ import com.aras.client.R
 import com.aras.client.dto.LocateTarget
 import com.aras.client.dto.entities.ProfileItem
 import com.aras.client.dto.entities.ServersCache
+import com.aras.client.enums.AetherProtocol
+import com.aras.client.enums.AetherPsiphon
+import com.aras.client.enums.AetherTor
+import com.aras.client.enums.EConfigType
 import com.aras.client.extension.isComplexType
 import com.aras.client.extension.nullIfBlank
+import com.aras.client.extension.withLatinDigits
 import com.aras.client.handler.AngConfigManager
 import com.aras.client.handler.FreeSubManager
 import com.aras.client.handler.ArasExportImportManager
 import com.aras.client.handler.MmkvManager
+import com.aras.client.ui.compose.CardCornerRadius
 import com.aras.client.ui.compose.FlagIcon
 import com.aras.client.ui.compose.LocalGlassPalette
 import com.aras.client.ui.compose.ReorderableGridItem
 import com.aras.client.ui.compose.ReorderableListItem
+import com.aras.client.ui.compose.glassSelectionRing
+import com.aras.client.ui.compose.smartPingColor
 import com.aras.client.ui.compose.verticalScrollbar
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
-private fun cardRemarks(profile: ProfileItem, countryIso: String?): String {
-    if (countryIso == null) return profile.remarks
+private fun cardRemarks(profile: ProfileItem): String {
+    // Provider flag emojis are guesses too; the card only shows a country the
+    // connection test actually measured, so the title never carries one either.
     return com.aras.client.util.CountryResolver.withoutFlags(profile.remarks)
         .ifBlank {
             profile.server?.takeIf { it.isNotBlank() }
@@ -108,6 +122,8 @@ fun GroupPagerPage(
     onEditSubscription: (() -> Unit)? = null,
     onUpdateSubscription: (() -> Unit)? = null,
     onPingSubscription: (() -> Unit)? = null,
+    onCancelPingSubscription: (() -> Unit)? = null,
+    onSortSubscription: (() -> Unit)? = null,
     onRemoveSubscription: (() -> Unit)? = null,
     onCopySubscriptionUrl: (() -> Unit)? = null,
     isProtectedSubscription: Boolean = false,
@@ -117,15 +133,19 @@ fun GroupPagerPage(
         mainViewModel.serversForGroup(groupId)
     }
     val servers by serverFlow.collectAsStateWithLifecycle()
+    val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val canReorder = groupId.isNotEmpty() &&
             !FreeSubManager.isFreeSubId(groupId) &&
             searchQuery.isEmpty()
     Column {
         SubscriptionInfoBar(
             groupId = groupId,
+            mainViewModel = mainViewModel,
             onEditSubscription = onEditSubscription,
             onUpdateSubscription = onUpdateSubscription,
             onPingSubscription = onPingSubscription,
+            onCancelPingSubscription = onCancelPingSubscription,
+            onSortSubscription = onSortSubscription,
             onRemoveSubscription = onRemoveSubscription,
             onCopySubscriptionUrl = onCopySubscriptionUrl,
             isProtectedSubscription = isProtectedSubscription
@@ -142,6 +162,7 @@ fun GroupPagerPage(
         scrollToTopTick = scrollToTopTick,
         lazyListStates = lazyListStates,
         lazyGridStates = lazyGridStates,
+        testingGuids = uiState.testingGuids,
         onSelectServer = onSelectServer,
         onEditServer = onEditServer,
         onShareServer = onShareServer,
@@ -168,6 +189,7 @@ private fun ServerListPage(
     scrollToTopTick: Int,
     lazyListStates: MutableMap<String, LazyListState>,
     lazyGridStates: MutableMap<String, LazyGridState>,
+    testingGuids: Set<String>,
     onSelectServer: (String) -> Unit,
     onEditServer: (String, ProfileItem) -> Unit,
     onShareServer: (String, ProfileItem) -> Unit,
@@ -208,6 +230,7 @@ private fun ServerListPage(
                         selectedGuid = selectedGuid,
                         subscriptionId = subscriptionId,
                         doubleColumnDisplay = true,
+                        isTesting = serverCache.guid in testingGuids,
                         onSelectServer = onSelectServer,
                         onEditServer = onEditServer,
                         onShareServer = onShareServer,
@@ -264,6 +287,7 @@ private fun ServerListPage(
                                 serverCache = serverCache,
                                 selectedGuid = selectedGuid,
                                 subscriptionId = subscriptionId,
+                                isTesting = serverCache.guid in testingGuids,
                                 onSelectServer = onSelectServer,
                                 onEditServer = onEditServer,
                                 onShareServer = onShareServer,
@@ -278,6 +302,7 @@ private fun ServerListPage(
                         serverCache = serverCache,
                         selectedGuid = selectedGuid,
                         subscriptionId = subscriptionId,
+                        isTesting = serverCache.guid in testingGuids,
                         onSelectServer = onSelectServer,
                         onEditServer = onEditServer,
                         onShareServer = onShareServer,
@@ -357,6 +382,7 @@ private fun ServerItemRow(
     serverCache: ServersCache,
     selectedGuid: String?,
     subscriptionId: String,
+    isTesting: Boolean,
     onSelectServer: (String) -> Unit,
     onEditServer: (String, ProfileItem) -> Unit,
     onShareServer: (String, ProfileItem) -> Unit,
@@ -375,27 +401,13 @@ private fun ServerItemRow(
         ArasExportImportManager.isProtected(serverCache.guid)
     }
     val protectedDescription = stringResource(R.string.protected_config_hidden)
-    // Keyed on the GeoIP cache version as well: a lookup that lands after this card
-    // has composed used to be ignored, leaving the name-derived flag in place until a
-    // ping changed one of the other keys.
-    val geoVersion by com.aras.client.util.GeoIPResolver.version.collectAsStateWithLifecycle()
-    val country = remember(
-        geoVersion,
-        serverCache.guid,
-        serverCache.testDelayMillis,
-        serverCache.testCountryCode,
-        profile.server,
-        profile.remarks,
-        profile.description,
-    ) {
-        com.aras.client.util.CountryResolver.resolveCardIso(
-            profile = profile,
-            geoIso = com.aras.client.util.GeoIPResolver.cached(profile.server.orEmpty()),
-            testedCountry = serverCache.testCountryCode,
-        )
+    // The flag only appears once a real ping carried data and reported the
+    // egress country; name- and GeoIP-derived guesses never reach the card.
+    val country = remember(serverCache.testCountryCode) {
+        com.aras.client.util.CountryResolver.isoForCountry(serverCache.testCountryCode)
     }
-    val displayRemarks = remember(serverCache.guid, profile.remarks, country) {
-        cardRemarks(profile, country)
+    val displayRemarks = remember(serverCache.guid, profile.remarks) {
+        cardRemarks(profile)
     }
     CompactServerCard {
         ServerListItem(
@@ -412,6 +424,7 @@ private fun ServerItemRow(
             isSelected = serverCache.guid == selectedGuid,
             subscriptionRemarks = subRemarks,
             doubleColumnDisplay = false,
+            isTesting = isTesting,
             onClick = { onSelectServer(serverCache.guid) },
             onShare = { onShareServer(serverCache.guid, profile) },
             onEdit = { onEditServer(serverCache.guid, profile) },
@@ -429,6 +442,7 @@ private fun ServerItemColumn(
     selectedGuid: String?,
     subscriptionId: String,
     doubleColumnDisplay: Boolean,
+    isTesting: Boolean,
     onSelectServer: (String) -> Unit,
     onEditServer: (String, ProfileItem) -> Unit,
     onShareServer: (String, ProfileItem) -> Unit,
@@ -446,27 +460,13 @@ private fun ServerItemColumn(
     val isProtected = remember(serverCache.guid) {
         ArasExportImportManager.isProtected(serverCache.guid)
     }
-    // Keyed on the GeoIP cache version as well: a lookup that lands after this card
-    // has composed used to be ignored, leaving the name-derived flag in place until a
-    // ping changed one of the other keys.
-    val geoVersion by com.aras.client.util.GeoIPResolver.version.collectAsStateWithLifecycle()
-    val country = remember(
-        geoVersion,
-        serverCache.guid,
-        serverCache.testDelayMillis,
-        serverCache.testCountryCode,
-        profile.server,
-        profile.remarks,
-        profile.description,
-    ) {
-        com.aras.client.util.CountryResolver.resolveCardIso(
-            profile = profile,
-            geoIso = com.aras.client.util.GeoIPResolver.cached(profile.server.orEmpty()),
-            testedCountry = serverCache.testCountryCode,
-        )
+    // The flag only appears once a real ping carried data and reported the
+    // egress country; name- and GeoIP-derived guesses never reach the card.
+    val country = remember(serverCache.testCountryCode) {
+        com.aras.client.util.CountryResolver.isoForCountry(serverCache.testCountryCode)
     }
-    val displayRemarks = remember(serverCache.guid, profile.remarks, country) {
-        cardRemarks(profile, country)
+    val displayRemarks = remember(serverCache.guid, profile.remarks) {
+        cardRemarks(profile)
     }
     CompactServerCard {
         ServerListItem(
@@ -482,6 +482,7 @@ private fun ServerItemColumn(
             isSelected = serverCache.guid == selectedGuid,
             subscriptionRemarks = subRemarks,
             doubleColumnDisplay = doubleColumnDisplay,
+            isTesting = isTesting,
             onClick = { onSelectServer(serverCache.guid) },
             onEdit = { onEditServer(serverCache.guid, profile) },
             onShare = { onShareServer(serverCache.guid, profile) },
@@ -526,7 +527,8 @@ fun ServerListItem(
     modifier: Modifier = Modifier,
     dragModifier: Modifier = Modifier,
     isProtected: Boolean = false,
-    countryIso: String? = null
+    countryIso: String? = null,
+    isTesting: Boolean = false
 ) {
     val showDelayChips = remember {
         MmkvManager.decodeSettingsBool(AppConfig.PREF_SHOW_DELAY_CHIPS, true)
@@ -534,7 +536,7 @@ fun ServerListItem(
     val testResult = if (testDelayMillis == 0L || !showDelayChips) {
         ""
     } else {
-        stringResource(R.string.server_test_delay_value, testDelayMillis)
+        stringResource(R.string.server_test_delay_value, testDelayMillis).withLatinDigits()
     }
     val selectedStateDescription = if (isSelected) {
         stringResource(R.string.acc_selected_server)
@@ -542,17 +544,34 @@ fun ServerListItem(
         null
     }
     val palette = LocalGlassPalette.current
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(CardCornerRadius)
     val cardBrush = if (isSelected) {
         SolidColor(palette.selectedTop)
     } else {
         SolidColor(MaterialTheme.colorScheme.surfaceContainerLow)
     }
-    val pingColor = if (testDelayMillis < 0L) palette.pingBad else palette.pingGood
+    val pingColor = smartPingColor(testDelayMillis, palette)
+    // `isTesting` is now this card's own round, so a neighbour that has never been
+    // measured keeps its gauge instead of pulsing along.
+    val pinging = isTesting && testDelayMillis == 0L
+    // An aether card names its tunnel and its exit, not just the protocol, so
+    // its chip takes the warm accent that marks the tunnels apart.
+    val typeTint = if (configTypeName == EConfigType.AETHER.name) palette.amber else palette.accent
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            // The ring is chained before the clip on purpose: inside the clipped
+            // layer its outer half sits on the clip boundary, and the corner arc
+            // is the only place that boundary is curved, so the ring reads as
+            // thinner around the four corners than along the edges.
+            .then(
+                if (isSelected) {
+                    Modifier.glassSelectionRing(palette)
+                } else {
+                    Modifier
+                }
+            )
             .semantics {
                 if (selectedStateDescription != null) {
                     stateDescription = selectedStateDescription
@@ -560,38 +579,22 @@ fun ServerListItem(
             }
             .clip(cardShape)
             .background(cardBrush)
-            .then(
-                if (isSelected) {
-                    // The stroke is inset by half its width: a stroke centered on the
-                    // clipped edge loses its outer half, and along the arc that half is
-                    // all the antialiasing leaves visible, so the corners read as cut.
-                    // The radius shrinks to stay concentric with the card's 16dp clip.
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val stroke = 1.dp.toPx()
-                        val inset = stroke / 2f
-                        drawRoundRect(
-                            color = palette.selectedBorder,
-                            topLeft = Offset(inset, inset),
-                            size = Size(size.width - stroke, size.height - stroke),
-                            cornerRadius = CornerRadius(16.dp.toPx() - inset),
-                            style = Stroke(width = stroke)
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            )
             .clickable(onClick = onClick)
             .then(dragModifier)
+            // Both columns of the narrow card are stretched to the taller one, so the
+            // chip row and the gauge share a bottom line.
+            .then(if (doubleColumnDisplay) Modifier.height(IntrinsicSize.Max) else Modifier)
             .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        // The two-column card stacks ⋮ / flag / gauge down its right edge, so its
+        // columns must start at the same top line; the wide card centers instead.
+        verticalAlignment = if (doubleColumnDisplay) Alignment.Top else Alignment.CenterVertically
     ) {
 
         // Title, address, chips
         Column(
             Modifier
                 .weight(1f)
+                .then(if (doubleColumnDisplay) Modifier.fillMaxHeight() else Modifier)
         ) {
             Text(
                 remarks,
@@ -629,12 +632,12 @@ fun ServerListItem(
                     Text(
                         typeDescription,
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.accent,
+                        color = typeTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(palette.accent.copy(alpha = 0.13f))
+                            .background(typeTint.copy(alpha = 0.13f))
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                     if (testResult.isNotBlank()) {
@@ -657,41 +660,37 @@ fun ServerListItem(
                     }
                 }
             } else {
-                Text(
-                    typeDescription,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .background(palette.accent.copy(alpha = 0.13f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                )
-                if (countryIso != null || testResult.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (countryIso != null) {
-                            FlagIcon(iso = countryIso)
-                        }
-                        if (testResult.isNotBlank()) {
-                            Text(
-                                testResult,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = pingColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .widthIn(min = 56.dp)
-                                    .background(pingColor.copy(alpha = 0.13f), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
+                // Narrow card: one chip row at the bottom, protocol then delay, so the
+                // flag and the gauge can own the right edge above it. The slack sits in
+                // the middle, keeping the chip row on the gauge's line.
+                Spacer(modifier = Modifier.weight(1f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        typeDescription,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = typeTint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .background(typeTint.copy(alpha = 0.13f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                    if (testResult.isNotBlank()) {
+                        Text(
+                            testResult,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pingColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .background(pingColor.copy(alpha = 0.13f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -700,10 +699,18 @@ fun ServerListItem(
         Spacer(Modifier.size(4.dp))
 
         // Actions
-        Column(horizontalAlignment = Alignment.End) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = if (doubleColumnDisplay) Modifier.fillMaxHeight() else Modifier
+        ) {
             Row {
                 if (doubleColumnDisplay) {
-                    CircularActionIcon(R.drawable.ic_more_vert_24dp, stringResource(R.string.acc_more), onMore)
+                    // Nudge the ⋮ a little above the title line so it clears the
+                    // top edge of the narrow card; the gauge already rides lower
+                    // onto the chip baseline, and this keeps the two balanced.
+                    Box(modifier = Modifier.offset(y = (-4).dp)) {
+                        CircularActionIcon(R.drawable.ic_more_vert_24dp, stringResource(R.string.acc_more), onMore)
+                    }
                 } else {
                     if (!isProtected) {
                         CircularActionIcon(R.drawable.ic_share_24dp, stringResource(R.string.title_configuration_share), onShare)
@@ -712,12 +719,85 @@ fun ServerListItem(
                     CircularActionIcon(R.drawable.ic_delete_24dp, stringResource(R.string.acc_delete), onRemove)
                 }
             }
-            // Single-server test button under the delete icon
-            CircularActionIcon(
-                R.drawable.ic_speedtest_24dp,
-                stringResource(R.string.title_test_single),
-                onTest,
-                tint = palette.accent
+            if (doubleColumnDisplay) {
+                // The right edge is one column: ⋮ on the title line, gauge on the
+                // chip line, and the flag dropped into the lower-middle. The 2:1
+                // split matches the reference, where the gap above the flag is
+                // larger than the one below it, so all three share the edge with
+                // even breathing room instead of the flag crowding the gauge.
+                Spacer(Modifier.weight(2f))
+                // The flag slot is always 13.dp tall so a card's height never changes
+                // when its country resolves; that reflow is what made the two-column
+                // rows jump during a ping and the connected card read taller than its
+                // neighbours. 7.dp end padding + 17.dp width keeps the flag's centre on
+                // the ⋮/gauge vertical line, so the three read as one column.
+                Box(modifier = Modifier.height(13.dp)) {
+                    if (countryIso != null) {
+                        FlagIcon(iso = countryIso, modifier = Modifier.padding(end = 7.dp), width = 17.dp, height = 13.dp)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            // Single-server test button: it pulses only while this card's own round
+            // runs, so a press clearly did something. The narrow card keeps the same
+            // 32.dp box as the ⋮ so the two glyphs share one vertical line, but draws
+            // a bigger gauge glyph nudged down onto the chip baseline.
+            val gaugeGlyph = if (doubleColumnDisplay) 24.dp else 18.dp
+            val gaugeShift = if (doubleColumnDisplay) 4.dp else 0.dp
+            IconButton(
+                onClick = onTest,
+                modifier = Modifier
+                    .size(32.dp)
+                    .offset(y = gaugeShift)
+                    .clip(CircleShape)
+            ) {
+                if (pinging) {
+                    PingingDots(
+                        color = palette.amber,
+                        contentDescription = stringResource(R.string.connection_test_testing)
+                    )
+                } else {
+                    Icon(
+                        painterResource(R.drawable.ic_speedtest_24dp),
+                        contentDescription = stringResource(R.string.title_test_single),
+                        modifier = Modifier.size(gaugeGlyph),
+                        // The same warm accent the subscription bar's speed-test icon
+                        // carries, so the two are recognised as one action.
+                        tint = palette.amber
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Three dots pulsing in turn: the "measuring this config's delay" sign. */
+@Composable
+private fun PingingDots(color: Color, contentDescription: String) {
+    val transition = rememberInfiniteTransition(label = "pinging")
+    val dots = List(3) { index ->
+        transition.animateFloat(
+            initialValue = 0.2f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 380, delayMillis = index * 190, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pingDot$index",
+        )
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.semantics { this.contentDescription = contentDescription },
+    ) {
+        dots.forEach { alpha ->
+            Box(
+                Modifier
+                    .size(4.5.dp)
+                    .graphicsLayer { this.alpha = alpha.value }
+                    .clip(CircleShape)
+                    .background(color)
             )
         }
     }
@@ -728,7 +808,7 @@ private fun CircularActionIcon(
     drawableRes: Int,
     contentDesc: String,
     onClick: () -> Unit,
-    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     IconButton(
         onClick = onClick,
@@ -745,7 +825,36 @@ private fun CircularActionIcon(
     }
 }
 
-private fun getProtocolDescription(profile: ProfileItem): String {
+@Composable
+internal fun getProtocolDescription(profile: ProfileItem): String =
+    protocolDescription(profile, stringResource(R.string.aether_carrier_short_only))
+
+/** [getProtocolDescription] without the string lookup, so the labels can be checked without a composition. */
+internal fun protocolDescription(profile: ProfileItem, onlyLabel: String): String {
+    if (profile.configType == EConfigType.AETHER) {
+        // An aether card names the whole path the traffic takes — the carrier around
+        // the tunnel, the tunnel itself, the carrier inside it — since "AETHER" alone
+        // names none of that, and the exit profile when one is set.
+        val protocol = profile.aetherProtocol?.takeIf { it.isNotBlank() }
+            ?.let { AetherProtocol.fromString(it).name }
+        val tunnel = listOfNotNull(profile.configType.name, protocol).joinToString(" / ")
+        val psiphon = AetherPsiphon.fromString(profile.aetherPsiphon)
+        val tor = AetherTor.fromString(profile.aetherTor)
+        val path = when {
+            psiphon == AetherPsiphon.ONLY -> listOf("PSIPHON", onlyLabel)
+            tor == AetherTor.ONLY -> listOf("TOR", onlyLabel)
+            else -> buildList {
+                if (tor == AetherTor.REVERSE) add("TOR")
+                if (psiphon == AetherPsiphon.REVERSE) add("PSIPHON")
+                add(tunnel)
+                if (psiphon == AetherPsiphon.CHAIN) add("PSIPHON")
+                if (tor == AetherTor.CHAIN) add("TOR")
+            }
+        }
+        val head = path.joinToString(" > ")
+        val exit = profile.aetherExitNode?.trim().orEmpty()
+        return if (exit.isEmpty()) head else "$head → $exit"
+    }
     if (profile.configType.isComplexType()) return profile.configType.name
     val parts = mutableListOf(profile.configType.name)
     profile.network?.let { net ->

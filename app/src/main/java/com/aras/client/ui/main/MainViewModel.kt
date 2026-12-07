@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aras.client.AppConfig
 import com.aras.client.R
+import com.aras.client.core.CoreNativeManager
 import com.aras.client.dto.ConnectionTestResult
 import com.aras.client.dto.GroupMapItem
 import com.aras.client.dto.LocateTarget
@@ -21,6 +22,8 @@ import com.aras.client.dto.entities.SubscriptionCache
 import com.aras.client.extension.isComplexType
 import com.aras.client.extension.matchesPattern
 import com.aras.client.extension.moveItem
+import com.aras.client.extension.withLatinDigits
+import com.aras.client.fmt.CustomFmt
 import com.aras.client.handler.FreeTrashManager
 import com.aras.client.ui.base.BaseViewModel
 import com.aras.client.util.LogUtil
@@ -69,7 +72,8 @@ class MainViewModel(
             selectedGroupId = dataSource.getSelectedSubscriptionId(),
             selectedGuid = dataSource.getSelectServer(),
             confirmRemove = dataSource.getConfirmRemove(),
-            doubleColumnDisplay = dataSource.getDoubleColumnDisplay()
+            doubleColumnDisplay = dataSource.getDoubleColumnDisplay(),
+            showSmartConnect = dataSource.getShowSmartConnect()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -180,6 +184,11 @@ class MainViewModel(
     private var testPreparationJob: Job? = null
     private var testFinishJob: Job? = null
 
+    // Single-card pings run beside any round: each is its own worker in the test
+    // service, so tapping ten cards starts ten probes instead of queueing them.
+    private val soloTestGuids = mutableSetOf<String>()
+    private val soloTestGroupIds = mutableSetOf<String>()
+
     private val initialPageReady = CompletableDeferred<Unit>()
     private var initializeStarted = false
 
@@ -241,7 +250,17 @@ class MainViewModel(
                 }
                 if (mainScreenActive && acceptCurrentPingMessages && uiState.value.isRunning) {
                     val firstResult = uiState.value.status !is MainStatus.ConnectionTest
-                    _uiState.update { it.copy(status = MainStatus.ConnectionTest(event.result)) }
+                    _uiState.update {
+                        it.copy(
+                            status = MainStatus.ConnectionTest(event.result),
+                            // The delayed GeoIP enrichment may carry only the country;
+                            // never let a hollow update erase the address already shown.
+                            egressCountry = event.result.country?.takeIf { value -> value.isNotBlank() }
+                                ?: it.egressCountry,
+                            egressIp = event.result.ipAddress?.takeIf { value -> value.isNotBlank() }
+                                ?: it.egressIp,
+                        )
+                    }
                     if (firstResult) showStatusMessage()
                     if (firstResult || !event.result.country.isNullOrBlank()) {
                         val groupId = _uiState.value.selectedGroupId
@@ -256,23 +275,35 @@ class MainViewModel(
             }
 
             is MainServiceEvent.MeasureConfigSuccess -> {
-                val round = testRounds.current ?: return
-                if (!round.dispatched || round.finishing) return
-                if (event.guid.isBlank() || event.guid !in round.candidates) return
+                if (event.guid.isBlank()) return
+                val round = testRounds.current
+                val inRound = round != null && round.dispatched && !round.finishing &&
+                    event.guid in round.candidates
+                val inSolo = event.guid in soloTestGuids
+                if (!inRound && !inSolo) return
                 // Incremental update: patch the single tested server into the live
                 // list instead of rebuilding the whole group cache. A full
                 // loadGroup(forceRefresh) per result re-decoded every profile once
                 // per ping — with a hundred configs that recomposed the list a
                 // hundred times mid-batch and showed up as dropped frames.
                 val aff = dataSource.decodeAffiliationInfo(event.guid)
-                mutableServersForGroup(round.groupId).update { current ->
-                    current.map { cache ->
-                        if (cache.guid == event.guid) cache.copy(
-                            testDelayMillis = aff?.testDelayMillis ?: cache.testDelayMillis,
-                            testCountryCode = aff?.countryCode ?: cache.testCountryCode,
-                        ) else cache
+                // A result belongs to the profile's own tab and the All tab alike;
+                // patch every live list holding it so a finished probe shows up
+                // the moment it ends, not when the whole round is over.
+                groupPageFlows.values.forEach { flow ->
+                    flow.update { current ->
+                        current.map { cache ->
+                            if (cache.guid == event.guid) cache.copy(
+                                testDelayMillis = aff?.testDelayMillis ?: cache.testDelayMillis,
+                                testCountryCode = aff?.countryCode ?: cache.testCountryCode,
+                            ) else cache
+                        }
                     }
                 }
+                if (inSolo) soloTestGuids.remove(event.guid)
+                // This card's probe is done: stop its own spinner even when the
+                // measured delay is 0 ms or the round still has other probes.
+                _uiState.update { it.copy(testingGuids = it.testingGuids - event.guid) }
             }
 
             is MainServiceEvent.MeasureConfigNotify -> {
@@ -342,7 +373,7 @@ class MainViewModel(
                 dataSource.getString(R.string.connection_test_empty_message)
             }
             dataSource.getString(R.string.connection_test_error, detail)
-        }
+        }.withLatinDigits()
 
     // ---------- Public state accessors ----------
     fun serversForGroup(groupId: String): StateFlow<List<ServersCache>> =
@@ -361,25 +392,18 @@ class MainViewModel(
             MainAction.Initialize -> initialize()
             MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
             MainAction.TestAllServers -> testAllRealPing(true)
-            MainAction.TestRealAllServers -> testAllRealPing()
             MainAction.PingSelectedSubscription -> pingSelectedSubscription()
             MainAction.CancelTesting -> cancelAllPing()
             MainAction.RemoveAllServers -> removeAllServerAsync()
             MainAction.RemoveDuplicateServers -> removeDuplicateServerAsync()
             MainAction.RemoveInvalidServers -> removeInvalidServerAsync()
             MainAction.SortByTestResults -> sortByTestResultsAsync()
+            is MainAction.SortSubscriptionByTestResults -> sortByTestResultsAsync(action.groupId)
             MainAction.SmartConnect -> startSmartConnect()
             is MainAction.SingleTestServer -> testSingleServer(action.guid)
             is MainAction.ShareTxtFile -> Unit // handled by the Activity
             is MainAction.ShareArascFile -> Unit // handled by the Activity
             is MainAction.ExportGroupTxt -> Unit // handled by the Activity
-            MainAction.UpdateSubscriptions -> {
-                importConfigViaSub()
-                viewModelScope.launch(ioDispatcher) {
-                    delay(15_000) // let the subs finish fetching, then refresh flags
-                    refreshGeoIPIfDue(force = true)
-                }
-            }
             MainAction.ExportAll -> exportAllAsync()
             is MainAction.SelectGroup -> subscriptionIdChanged(action.groupId)
             is MainAction.SelectServer -> updateSelectedGuid(action.guid)
@@ -417,9 +441,14 @@ class MainViewModel(
 
     // ---------- Update announcement ----------
     private fun maybeAnnounceUpdate() {
+        if (AppConfig.SINGLE_PROFILE_MODE) return
         viewModelScope.launch(ioDispatcher) {
             try {
-                val result = UpdateCheckerManager.checkForUpdate()
+                val includePreRelease = MmkvManager.decodeSettingsBool(
+                    AppConfig.PREF_CHECK_UPDATE_PRE_RELEASE,
+                    false
+                )
+                val result = UpdateCheckerManager.checkForUpdate(includePreRelease)
                 if (result.hasUpdate) {
                     updateAnnouncement.value = result
                 }
@@ -467,7 +496,8 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 confirmRemove = dataSource.getConfirmRemove(),
-                doubleColumnDisplay = dataSource.getDoubleColumnDisplay()
+                doubleColumnDisplay = dataSource.getDoubleColumnDisplay(),
+                showSmartConnect = dataSource.getShowSmartConnect()
             )
         }
     }
@@ -657,6 +687,7 @@ class MainViewModel(
 
                     if (imported.configCount > 0) {
                         toast(dataSource.getString(R.string.title_import_config_count, imported.configCount))
+                        warnIfCoreTooOld(imported.minCoreVersion)
                     }
                     if (imported.newSubscriptionIds.isNotEmpty()) {
                         val updateResult = imported.newSubscriptionIds.fold(
@@ -705,8 +736,8 @@ class MainViewModel(
 
     fun removeSubscription(subId: String) {
         if (subId.isEmpty() || FreeSubManager.isFreeSubId(subId)) return
-        if (uiState.value.isTesting || (uiState.value.isRunning &&
-                uiState.value.selectedGuid in MmkvManager.decodeServerList(subId))) {
+        if (uiState.value.isRunning &&
+                uiState.value.selectedGuid in MmkvManager.decodeServerList(subId)) {
             toast(R.string.toast_action_not_allowed)
             return
         }
@@ -733,10 +764,6 @@ class MainViewModel(
     }
 
     fun importConfigViaSub(subId: String = uiState.value.selectedGroupId) {
-        if (_uiState.value.isTesting) {
-            toast(R.string.toast_action_not_allowed)
-            return
-        }
         launchLoading {
             withContext(ioDispatcher) {
                 try {
@@ -790,10 +817,24 @@ class MainViewModel(
                     )
                 )
         }
+        warnIfCoreTooOld(result.minCoreVersion)
         if (result.configCount > 0) {
             setupGroupTab(forceRefresh = true)
             refreshSelectedGuid()
             refreshGeoIPIfDue(force = true)
+        }
+    }
+
+    /**
+     * A freshly imported config can demand a newer core than this build carries
+     * (custom xray documents mark it with `"version": { "min": ... }`); without
+     * this the profile just sits there and the core's parse error is the only clue.
+     */
+    private fun warnIfCoreTooOld(minCoreVersion: String?) {
+        val minimum = minCoreVersion ?: return
+        val bundled = CoreNativeManager.getLibVersion()
+        if (CustomFmt.isCoreOlderThan(bundled, minimum)) {
+            toast(dataSource.getString(R.string.toast_core_too_old, minimum, bundled))
         }
     }
 
@@ -909,11 +950,11 @@ class MainViewModel(
         }
     }
 
-    private fun sortByTestResultsAsync() {
+    private fun sortByTestResultsAsync(groupId: String? = null) {
         launchLoading {
             withContext(ioDispatcher) {
                 try {
-                    sortByTestResultsInternal()
+                    sortByTestResultsInternal(groupId)
                     cacheMutex.withLock { groupDataCache.clear() }
                     setupGroupTab(forceRefresh = true)
                     reloadAllGroups(_uiState.value.groups.map { it.id })
@@ -931,11 +972,12 @@ class MainViewModel(
         }
     }
 
-    private fun sortByTestResultsInternal() {
-        val subs = if (uiState.value.selectedGroupId.isEmpty()) {
+    private fun sortByTestResultsInternal(groupId: String? = null) {
+        val target = groupId ?: uiState.value.selectedGroupId
+        val subs = if (target.isEmpty()) {
             dataSource.getSubsList()
         } else {
-            listOf(uiState.value.selectedGroupId)
+            listOf(target)
         }
         subs.forEach { dataSource.sortByTestResultsForSub(it) }
     }
@@ -1001,7 +1043,11 @@ class MainViewModel(
     fun updateSelectedGuid(guid: String) {
         if (guid != _uiState.value.selectedGuid) {
             clearStatusMessage()
-            _uiState.update { it.withoutServerStatusMessage() }
+            // The egress line belongs to the profile that was connected, not the one
+            // the user just tapped.
+            _uiState.update {
+                it.withoutServerStatusMessage().copy(egressCountry = null, egressIp = null)
+            }
         }
         dataSource.setSelectServer(guid)
         _uiState.update { it.copy(selectedGuid = guid) }
@@ -1070,6 +1116,8 @@ class MainViewModel(
     // ---------- Testing ----------
     fun cancelAllPing() {
         testRounds.invalidate()
+        soloTestGuids.clear()
+        soloTestGroupIds.clear()
         testPreparationJob?.cancel()
         testFinishJob?.cancel()
         testPreparationJob = null
@@ -1079,6 +1127,8 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 isTesting = false,
+                testingGuids = emptySet(),
+                pingTargetGroupId = "",
                 requestServiceStart = false,
                 status = if (it.isRunning) MainStatus.Connected else MainStatus.Disconnected
             )
@@ -1091,7 +1141,6 @@ class MainViewModel(
 
     fun pingSelectedSubscription() {
         viewModelScope.launch {
-            if (_uiState.value.isTesting) return@launch
             val groupId = _uiState.value.selectedGroupId
             if (groupId.isBlank()) {
                 toast(R.string.toast_select_subscription_for_ping)
@@ -1100,7 +1149,6 @@ class MainViewModel(
             val servers = withContext(ioDispatcher) {
                 buildServersCache(dataSource.getGroupServerGuids(groupId))
             }
-            if (_uiState.value.isTesting) return@launch
             if (servers.isEmpty()) {
                 toast(R.string.toast_none_data)
                 return@launch
@@ -1117,12 +1165,27 @@ class MainViewModel(
     ) {
         cancelAllPing()
         val round = testRounds.begin(groupId, servers.map { it.guid }, smartConnect) ?: return
-        mutableServersForGroup(groupId).update { current ->
-            current.map { server ->
-                if (server.guid in round.candidates) server.copy(testDelayMillis = 0L) else server
+        // The stored country is cleared below; the cards must lose it too, or every
+        // tab keeps the previous round's flag until this one's final reload.
+        val candidates = round.candidates.toSet()
+        groupPageFlows.values.forEach { flow ->
+            flow.update { current ->
+                current.map { server ->
+                    if (server.guid in candidates) server.copy(
+                        testDelayMillis = 0L,
+                        testCountryCode = null,
+                    ) else server
+                }
             }
         }
-        _uiState.update { it.copy(isTesting = true, status = MainStatus.Testing) }
+        _uiState.update {
+            it.copy(
+                isTesting = true,
+                testingGuids = round.candidates.toSet(),
+                pingTargetGroupId = groupId,
+                status = MainStatus.Testing,
+            )
+        }
         testPreparationJob = viewModelScope.launch {
             try {
                 withContext(ioDispatcher) {
@@ -1174,16 +1237,44 @@ class MainViewModel(
         dataSource.testCurrentServerRealPing()
     }
 
-    /** Tests a single server without inheriting a previous Smart Connect intent. */
+    /**
+     * Tests a single server as its own worker, beside any round already running.
+     * Tapping another card starts another probe; nothing queues behind the first.
+     */
     fun testSingleServer(guid: String) {
-        if (_uiState.value.isTesting || guid.isEmpty()) return
+        if (guid.isEmpty() || guid in _uiState.value.testingGuids) return
         val profile = dataSource.decodeServerConfig(guid) ?: return
-        startTestRound(
-            uiState.value.selectedGroupId,
-            listOf(ServersCache(guid = guid, profile = profile.copy(), testDelayMillis = 0L)),
-            onlyTcp = false,
-            smartConnect = false
-        )
+        soloTestGuids.add(guid)
+        soloTestGroupIds.add(profile.subscriptionId)
+        MmkvManager.clearServerTestCountry(guid)
+        groupPageFlows.values.forEach { flow ->
+            flow.update { current ->
+                current.map {
+                    if (it.guid == guid) it.copy(testDelayMillis = 0L, testCountryCode = null) else it
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                isTesting = true,
+                testingGuids = it.testingGuids + guid,
+                status = if (it.isTesting) it.status else MainStatus.Testing,
+            )
+        }
+        viewModelScope.launch {
+            withContext(ioDispatcher) { dataSource.clearAllTestDelayResults(listOf(guid)) }
+            if (guid !in soloTestGuids) return@launch
+            // An empty subscriptionId keeps the service's per-subscription finish
+            // work out of this: the round finalization owns sorting and reloads.
+            dataSource.sendMsg2TestService(
+                TestServiceMessage(
+                    key = AppConfig.MSG_MEASURE_CONFIG_START,
+                    subscriptionId = "",
+                    serverGuids = listOf(guid),
+                    onlyTcp = false
+                )
+            )
+        }
     }
 
     /** Tests the captured visible candidates in the selected subscription only. */
@@ -1219,14 +1310,23 @@ class MainViewModel(
     private fun onTestsFinished() {
         // This only deduplicates local completion work. Broadcasts have no request ID,
         // so a late old finish AFTER a new dispatch is inherently indistinguishable.
-        val round = testRounds.claimFinish() ?: return
+        // The service only broadcasts a finish once every worker is done, so solo
+        // pings finalize here too — with or without a round.
+        val round = testRounds.claimFinish()
+        if (round == null && soloTestGroupIds.isEmpty()) return
+        val soloGroups = soloTestGroupIds.toSet()
+        soloTestGuids.clear()
+        soloTestGroupIds.clear()
         testFinishJob = viewModelScope.launch {
             try {
                 withContext(ioDispatcher) {
                     if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_SORT_AFTER_TEST, true)) {
                         try {
-                            val subs = if (round.groupId.isEmpty()) dataSource.getSubsList()
-                                else listOf(round.groupId)
+                            val subs = when {
+                                round == null -> soloGroups.toList()
+                                round.groupId.isEmpty() -> dataSource.getSubsList()
+                                else -> (listOf(round.groupId) + soloGroups).distinct()
+                            }
                             subs.forEach {
                                 ensureActive()
                                 dataSource.sortByTestResultsForSub(it)
@@ -1239,23 +1339,37 @@ class MainViewModel(
                     }
                     cacheMutex.withLock { groupDataCache.clear() }
                 }
-                if (!testRounds.isCurrent(round)) return@launch
+                if (round != null && !testRounds.isCurrent(round)) return@launch
                 // Keep testing true until finalization: a new round may still explicitly
                 // replace this one, but a duplicate finish must not start another job.
                 reloadAllGroups(_uiState.value.groups.map { it.id })
                 reloadJob?.join()
                 ensureActive()
-                if (!testRounds.isCurrent(round)) return@launch
-                val smartTarget = if (round.smartConnect) bestTestedServerInRound(round) else null
-                testRounds.invalidate()
+                if (round != null && !testRounds.isCurrent(round)) return@launch
+                val smartTarget = if (round?.smartConnect == true) bestTestedServerInRound(round) else null
+                if (round != null) testRounds.invalidate()
                 if (smartTarget != null) updateSelectedGuid(smartTarget)
-                else if (round.smartConnect && uiState.value.selectedGroupId == round.groupId) {
+                else if (round?.smartConnect == true && uiState.value.selectedGroupId == round.groupId) {
                     toast(R.string.smart_connect_none)
                 }
+                // A round started while this finish was reloading keeps its state.
+                val ongoing = testRounds.current
+                val stillTesting = ongoing != null || soloTestGuids.isNotEmpty()
                 _uiState.update {
                     it.copy(
-                        isTesting = false,
-                        status = if (it.isRunning) MainStatus.Connected else MainStatus.Disconnected,
+                        isTesting = stillTesting,
+                        testingGuids = (ongoing?.candidates?.toSet() ?: emptySet()) + soloTestGuids,
+                        pingTargetGroupId = when {
+                            ongoing != null -> ongoing.groupId
+                            stillTesting && round == null -> it.pingTargetGroupId
+                            stillTesting -> ""
+                            else -> ""
+                        },
+                        status = when {
+                            stillTesting -> MainStatus.Testing
+                            it.isRunning -> MainStatus.Connected
+                            else -> MainStatus.Disconnected
+                        },
                         requestServiceStart = smartTarget != null,
                         scrollToTopTick = it.scrollToTopTick +
                             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_AUTO_SCROLL_TO_TOP, true)) 1 else 0
@@ -1264,7 +1378,7 @@ class MainViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                if (testRounds.isCurrent(round)) cancelAllPing()
+                if (round == null || testRounds.isCurrent(round)) cancelAllPing()
                 LogUtil.e(AppConfig.TAG, "Failed to finish tests", e)
             }
         }
@@ -1349,19 +1463,32 @@ class MainViewModel(
         // start failure where isRunning was already false.
         connectTimeoutJob?.cancel()
         clearStatusMessage()
+        // A session that came up from the tile or a quick action never ran a test in
+        // this screen; the daemon keeps the last measured egress, so the bar starts
+        // with it instead of staying blank until the next tap.
+        val cachedEgress = if (running) cachedEgress(uiState.value.selectedGuid) else null
         _uiState.update { state ->
             state.copy(
                 isRunning = running,
                 exitCountryCode = if (connectionChanged) null else state.exitCountryCode,
                 isConnecting = false,
                 status = if (!clearTestingText && state.isTesting) state.status
-                else if (running) MainStatus.Connected else MainStatus.Disconnected
+                else if (running) MainStatus.Connected else MainStatus.Disconnected,
+                egressCountry = if (running) state.egressCountry ?: cachedEgress?.first else null,
+                egressIp = if (running) state.egressIp ?: cachedEgress?.second else null,
             )
         }
         if (running && uiState.value.status == MainStatus.Connected) showStatusMessage()
         if (running && connectionChanged && AppConfig.SINGLE_PROFILE_MODE && mainScreenActive) {
             testCurrentServerRealPing()
         }
+    }
+
+    private fun cachedEgress(guid: String?): Pair<String?, String?>? {
+        val affiliation = guid?.let { dataSource.decodeAffiliationInfo(it) } ?: return null
+        val country = affiliation.countryCode?.takeIf { it.isNotBlank() }
+        val ip = affiliation.ipAddress?.takeIf { it.isNotBlank() }
+        return if (country == null && ip == null) null else country to ip
     }
 
     override fun onCleared() {

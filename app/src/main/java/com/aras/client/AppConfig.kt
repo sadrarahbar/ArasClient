@@ -60,8 +60,7 @@ object AppConfig {
     const val PREF_GROUP_ALL_DISPLAY = "pref_group_all_display"
     const val PREF_LANGUAGE = "pref_language"
     const val PREF_APP_LOCALE_MIGRATED = "pref_app_locale_migrated"
-    const val PREF_UI_MODE_NIGHT = "pref_ui_mode_night"
-    const val PREF_DYNAMIC_COLOR = "pref_dynamic_color"
+    const val PREF_APP_THEME = "pref_app_theme"
     const val PREF_IPV6_ENABLED = "pref_ipv6_enabled"
 
     /**
@@ -70,6 +69,9 @@ object AppConfig {
      * VPN. Where the kernel refuses the address the interface still starts, on IPv4 alone.
      */
     const val DEFAULT_IPV6_ENABLED = true
+    const val DEFAULT_PREFER_IPV6 = true
+    const val DEFAULT_FAKE_DNS_ENABLED = true
+    const val DEFAULT_LOCAL_DNS_ENABLED = true
 
     const val PREF_PREFER_IPV6 = "pref_prefer_ipv6"
     const val PREF_PROXY_SHARING = "pref_proxy_sharing_enabled"
@@ -101,10 +103,19 @@ object AppConfig {
     const val PREF_AUTO_SORT_AFTER_TEST = "pref_auto_sort_after_test"
     const val PREF_AUTO_SCROLL_TO_TOP = "pref_auto_scroll_to_top"
     const val PREF_SHOW_DELAY_CHIPS = "pref_show_delay_chips"
+    const val PREF_SHOW_SMART_CONNECT = "pref_show_smart_connect"
     const val PREF_AUTO_CONNECT_FASTEST = "pref_auto_connect_fastest"
-    const val PREF_ONBOARDING_DONE = "pref_onboarding_done"
     const val PREF_QUICK_SETTINGS_TILES_INFO_SHOWN = "pref_quick_settings_tiles_info_shown"
     const val PREF_QUICK_CONNECT_RUNNING = "pref_quick_connect_running"
+
+    /**
+     * Written by the daemon when the core starts and cleared when the session ends,
+     * including a core that stops itself. The tile reads it instead of trusting the
+     * state SystemUI last stored, which survives the daemon that set it.
+     */
+    const val PREF_SESSION_RUNNING = "pref_session_running"
+    /** Marks that the running session is a platform IKEv2 tunnel, not the Xray core. */
+    const val PREF_IKEV2_SESSION_RUNNING = "pref_ikev2_session_running"
     const val PREF_ARASC_PROTECTED_GUIDS = "pref_arasc_protected_guids"
     const val PREF_SHOW_SUB_INFO = "pref_show_sub_info"
     const val PREF_SHOW_SUB_ANNOUNCEMENT = "pref_show_sub_announcement"
@@ -113,7 +124,6 @@ object AppConfig {
     const val PREF_FREE_SYNC_LAST_URL = "pref_free_sync_last_url"
     const val PREF_GEOIP_LAST_REFRESH = "pref_geoip_last_refresh"
     const val PREF_SHOW_FREE_SUB = "pref_show_free_sub"
-    const val PREF_FREE_SUB_ASKED = "pref_free_sub_asked"
     const val PREF_FREE_TRASH_ITEMS = "pref_free_trash_items"
     const val PREF_FREE_TRASH_IDS = "pref_free_trash_ids"
 
@@ -132,6 +142,13 @@ object AppConfig {
     const val BROADCAST_ACTION_SERVICE = "$ANG_PACKAGE.action.service"
     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
     const val BROADCAST_ACTION_WIDGET_CLICK = "$ANG_PACKAGE.action.widget.click"
+
+    /**
+     * The only non-platform intent the exported IkeV2Service accepts: the service is
+     * reachable by other apps because the platform delivers VPN events to it, so the
+     * app's own start intents carry this action and anything else is ignored.
+     */
+    const val ACTION_IKEV2_SERVICE_START = "$ANG_PACKAGE.action.ikev2.start"
 
     /** Tasker extras. */
     const val TASKER_EXTRA_BUNDLE = "com.twofortyfouram.locale.intent.extra.BUNDLE"
@@ -165,6 +182,8 @@ object AppConfig {
     const val ANDROID_PACKAGE_NAME_LIST_URL = "$GITHUB_RAW_URL/ArasTey/ArasClient/main/list/proxy.txt"
     const val APP_URL = "$GITHUB_URL/ArasTey"
     const val APP_API_URL = "https://api.github.com/repos/ArasTey/ArasClient/releases"
+    const val APP_RELEASES_URL = "$GITHUB_URL/ArasTey/ArasClient/releases"
+    const val APP_RELEASES_ATOM_URL = "$APP_RELEASES_URL.atom"
     const val APP_ISSUES_URL = "$APP_URL/ArasClient/issues"
     const val APP_WIKI_MODE = "$APP_URL/wiki/Mode"
     const val APP_PRIVACY_POLICY = "$GITHUB_RAW_URL/ArasTey/ArasClient/main/CR.md"
@@ -266,6 +285,9 @@ object AppConfig {
     // loopback listener.
     const val PSIPHON = "psiphon://"
     const val TOR = "tor://"
+    // IKEv2 (IPsec) via the platform's own VPN engine: the app never runs IKE itself,
+    // it provisions an Ikev2VpnProfile and the system builds the tunnel.
+    const val IKEV2 = "ikev2://"
     const val ARASFMTS = "xrayn://"
 
     /** Where the aether core is published; the app fetches its own Android build from here. */

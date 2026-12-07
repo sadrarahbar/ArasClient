@@ -8,7 +8,10 @@ import com.aras.client.AppConfig.DEFAULT_PORT
 import com.aras.client.AppConfig.REALITY
 import com.aras.client.AppConfig.WIREGUARD_LOCAL_ADDRESS_V4
 import com.aras.client.AppConfig.WIREGUARD_LOCAL_MTU
+import com.aras.client.dto.AetherEndpoint
 import com.aras.client.dto.entities.ProfileItem
+import com.aras.client.enums.AetherProtocol
+import com.aras.client.enums.AetherIpVersion
 import com.aras.client.enums.AetherPsiphon
 import com.aras.client.enums.AetherTor
 import com.aras.client.enums.EConfigType
@@ -62,11 +65,11 @@ class ServerUiState(
     xdriveSecrets: String = "",
     xdriveExtra: String = "",
     aetherProtocol: String = "wg",
-    aetherTransport: String = "h3",
+    aetherTransport: String = "h2",
     aetherFingerprint: String = "",
     aetherScanMode: String = "balanced",
     aetherObfuscation: String = "auto",
-    aetherIpVersion: String = "v4",
+    aetherIpVersion: String = AetherIpVersion.DUAL.type,
     aetherWiwOuter: String = "",
     aetherWiwInner: String = "",
     aetherFragment: Boolean = false,
@@ -85,6 +88,9 @@ class ServerUiState(
     aetherListenPort: String = "",
     aetherCommand: String = "",
     mieruListenPort: String = "",
+    ikev2LocalId: String = "",
+    ikev2RemoteId: String = "",
+    ikev2CaCert: String = "",
     aetherPsiphon: String = "off",
     aetherPsiphonMode: String = "auto",
     aetherPsiphonCdnIps: String = "",
@@ -185,6 +191,9 @@ class ServerUiState(
     var aetherListenPort by mutableStateOf(aetherListenPort)
     var aetherCommand by mutableStateOf(aetherCommand)
     var mieruListenPort by mutableStateOf(mieruListenPort)
+    var ikev2LocalId by mutableStateOf(ikev2LocalId)
+    var ikev2RemoteId by mutableStateOf(ikev2RemoteId)
+    var ikev2CaCert by mutableStateOf(ikev2CaCert)
     var aetherPsiphon by mutableStateOf(aetherPsiphon)
     var aetherPsiphonMode by mutableStateOf(aetherPsiphonMode)
     var aetherPsiphonCdnIps by mutableStateOf(aetherPsiphonCdnIps)
@@ -225,9 +234,16 @@ class ServerUiState(
         val isWireguard = configType == EConfigType.WIREGUARD
         val isAmneziawg = configType == EConfigType.AMNEZIAWG
         val isHysteria2 = configType == EConfigType.HYSTERIA2
+        // An IKEv2 profile authenticates with its username/password pair and keeps
+        // its identities in their own fields.
+        val isIkev2 = configType == EConfigType.IKEV2
         // A Psiphon or Tor profile is the carrier alone: it names no server of its
         // own, and its carrier runs in only mode whatever the other fields say.
         val isCarrierOnly = configType.isCarrierOnly
+        // A gool or mim tunnel also keeps its two hops in their own fields; the
+        // address and port carry the outer gateway the editor shows and saves.
+        val isTwoHopAether = configType == EConfigType.AETHER &&
+            AetherProtocol.fromString(aetherProtocol).twoHops
 
         return initialConfig.copy(
             configType = configType,
@@ -241,7 +257,7 @@ class ServerUiState(
                 else -> null
             },
             flow = if (isVless) flow else null,
-            username = if (isSocksOrHttp) username else null,
+            username = if (isSocksOrHttp || isIkev2) username else null,
             secretKey = if (isWireguard || isAmneziawg) secretKey else null,
             publicKey = when {
                 isWireguard || isAmneziawg -> publicKey
@@ -287,8 +303,8 @@ class ServerUiState(
             aetherScanMode = aetherScanMode,
             aetherObfuscation = aetherObfuscation,
             aetherIpVersion = aetherIpVersion,
-            aetherWiwOuter = aetherWiwOuter.nullIfBlank(),
-            aetherWiwInner = aetherWiwInner.nullIfBlank(),
+            aetherWiwOuter = if (isTwoHopAether) aetherWiwOuter.nullIfBlank() else null,
+            aetherWiwInner = if (isTwoHopAether) aetherWiwInner.nullIfBlank() else null,
             aetherFragment = aetherFragment,
             aetherFragmentSize = aetherFragmentSize.nullIfBlank(),
             aetherFragmentDelay = aetherFragmentDelay.nullIfBlank(),
@@ -305,6 +321,9 @@ class ServerUiState(
             aetherListenPort = aetherListenPort.nullIfBlank(),
             aetherCommand = aetherCommand.nullIfBlank(),
             mieruListenPort = mieruListenPort.nullIfBlank(),
+            ikev2LocalId = if (isIkev2) ikev2LocalId.nullIfBlank() else null,
+            ikev2RemoteId = if (isIkev2) ikev2RemoteId.nullIfBlank() else null,
+            ikev2CaCert = if (isIkev2) ikev2CaCert.nullIfBlank() else null,
             aetherPsiphon = when {
                 configType == EConfigType.PSIPHON -> AetherPsiphon.ONLY.type
                 configType == EConfigType.TOR -> null
@@ -366,12 +385,15 @@ class ServerUiState(
     companion object {
         fun fromProfileItem(
             initialConfig: ProfileItem
-        ): ServerUiState =
-            ServerUiState(
+        ): ServerUiState {
+            // A two hop profile keeps its outer gateway in the wiw field; when it has
+            // no single address, the editor shows that one and a save can pass.
+            val outerHop = AetherEndpoint.parse(initialConfig.aetherWiwOuter)
+            return ServerUiState(
                 configType = initialConfig.configType,
                 remarks = initialConfig.remarks,
-                address = initialConfig.server ?: "",
-                port = initialConfig.serverPort ?: DEFAULT_PORT.toString(),
+                address = initialConfig.server ?: outerHop?.host ?: "",
+                port = initialConfig.serverPort ?: outerHop?.port?.toString() ?: DEFAULT_PORT.toString(),
                 password = initialConfig.password ?: "",
                 method = initialConfig.method ?: "",
                 flow = initialConfig.flow ?: "",
@@ -413,11 +435,11 @@ class ServerUiState(
                 xdriveSecrets = initialConfig.xdriveSecrets ?: "",
                 xdriveExtra = initialConfig.xdriveExtra ?: "",
                 aetherProtocol = initialConfig.aetherProtocol ?: "wg",
-                aetherTransport = initialConfig.aetherTransport ?: "h3",
+                aetherTransport = initialConfig.aetherTransport ?: "h2",
                 aetherFingerprint = initialConfig.aetherFingerprint ?: "",
                 aetherScanMode = initialConfig.aetherScanMode ?: "balanced",
                 aetherObfuscation = initialConfig.aetherObfuscation ?: "auto",
-                aetherIpVersion = initialConfig.aetherIpVersion ?: "v4",
+                aetherIpVersion = initialConfig.aetherIpVersion ?: AetherIpVersion.DUAL.type,
                 aetherWiwOuter = initialConfig.aetherWiwOuter ?: "",
                 aetherWiwInner = initialConfig.aetherWiwInner ?: "",
                 aetherFragment = initialConfig.aetherFragment == true,
@@ -436,6 +458,9 @@ class ServerUiState(
                 aetherListenPort = initialConfig.aetherListenPort ?: "",
                 aetherCommand = initialConfig.aetherCommand ?: "",
                 mieruListenPort = initialConfig.mieruListenPort ?: "",
+                ikev2LocalId = initialConfig.ikev2LocalId ?: "",
+                ikev2RemoteId = initialConfig.ikev2RemoteId ?: "",
+                ikev2CaCert = initialConfig.ikev2CaCert ?: "",
                 aetherPsiphon = initialConfig.aetherPsiphon ?: "off",
                 aetherPsiphonMode = initialConfig.aetherPsiphonMode ?: "auto",
                 aetherPsiphonCdnIps = initialConfig.aetherPsiphonCdnIps ?: "",
@@ -467,6 +492,7 @@ class ServerUiState(
                 verifyPeerCertByName = initialConfig.verifyPeerCertByName ?: "",
                 pinnedCA256 = initialConfig.pinnedCA256 ?: ""
             )
+        }
 
         fun from(
             initialConfig: ProfileItem

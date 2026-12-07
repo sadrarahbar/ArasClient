@@ -2,6 +2,7 @@ package com.aras.client.ui.main
 
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -31,8 +33,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.aras.client.AppConfig
 import com.aras.client.dto.entities.ProfileItem
 import com.aras.client.R
+import com.aras.client.handler.MmkvManager
 import com.aras.client.ui.compose.LocalAppSnackbar
 import com.aras.client.ui.compose.QRCodeDialog
 import com.aras.client.ui.compose.ToastType
@@ -59,10 +63,18 @@ fun LegacyMainScreen(
         if (isConnecting) mainViewModel.connectedServerTitle() else ""
     }
     val connectingTitle = stringResource(R.string.connection_connecting)
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val egressCountryName = remember(uiState.egressCountry, configuration.locales) {
+        com.aras.client.util.CountryResolver.displayName(
+            uiState.egressCountry,
+            configuration.locales[0]
+        ).orEmpty()
+    }
     val barText = mainBarText(
         uiState,
         mainViewModel.formatStatus(uiState.status),
-        mainViewModel.connectedServerTitle()
+        mainViewModel.connectedServerTitle(),
+        egressCountryName
     )
     LifecycleResumeEffect(mainViewModel) {
         mainViewModel.setMainScreenActive(true)
@@ -74,10 +86,6 @@ fun LegacyMainScreen(
     val shareQRCodeBitmap = uiState.shareQRCodeBitmap
     val scrollToTopTick = uiState.scrollToTopTick
 
-    val testFlagIso = if (uiState.statusMessageVisible) {
-        (uiState.status as? MainStatus.ConnectionTest)?.result?.country
-            ?.let { com.aras.client.util.CountryResolver.isoForCountry(it) }
-    } else null
     var showMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var showSearch by remember { mutableStateOf(false) }
@@ -211,8 +219,6 @@ fun LegacyMainScreen(
                             MainMoreMenuAction.LocateSelected -> onAction(MainAction.LocateSelectedServer)
                             MainMoreMenuAction.SortByTestResults -> onAction(MainAction.SortByTestResults)
                             MainMoreMenuAction.TestAll -> onAction(MainAction.TestAllServers)
-                            MainMoreMenuAction.TestAllRealPing -> onAction(MainAction.TestRealAllServers)
-                            MainMoreMenuAction.UpdateSubscriptions -> onAction(MainAction.UpdateSubscriptions)
                             MainMoreMenuAction.RestoreFreeConfigs -> {
                                 scope.launch { mainViewModel.restoreAllFreeConfigs() }
                             }
@@ -234,9 +240,10 @@ fun LegacyMainScreen(
                             uiState.status == MainStatus.Disconnected -> null
                             else -> barText.subtitle
                         },
-                        subtitleFlagIso = if (isConnecting) null else testFlagIso,
+                        subtitleIp = if (isConnecting) null else barText.subtitleIp,
                         isRunning = isRunning,
                         isConnecting = isConnecting,
+                        showSmartConnect = uiState.showSmartConnect,
                         onAction = onAction
                     )
                 }
@@ -249,7 +256,10 @@ fun LegacyMainScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding())
+                        .padding(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = innerPadding.calculateBottomPadding()
+                        )
                 ) {
                     updateAnnouncement?.let { announcement ->
                         UpdateAnnouncementBanner(
@@ -309,6 +319,10 @@ fun LegacyMainScreen(
                             else { -> mainViewModel.importConfigViaSub(group.id) },
                             onPingSubscription = if (group.id.isEmpty()) null
                             else { { onAction(MainAction.PingSelectedSubscription) } },
+                            onCancelPingSubscription = if (group.id.isEmpty()) null
+                            else { { onAction(MainAction.CancelTesting) } },
+                            onSortSubscription = if (group.id.isEmpty()) null
+                            else { { onAction(MainAction.SortSubscriptionByTestResults(group.id)) } },
                             onRemoveSubscription = if (group.id.isEmpty() ||
                                 group.id == com.aras.client.handler.FreeSubManager.FREE_SUB_ID
                             ) null else { -> mainViewModel.removeSubscription(group.id) },
@@ -319,7 +333,10 @@ fun LegacyMainScreen(
                                 start = 12.dp,
                                 top = 4.dp,
                                 end = 12.dp,
-                                bottom = 120.dp
+                                // The list viewport is already clipped above the floating bar,
+                                // so only a small gap is needed here — the last card stops short
+                                // of the bar instead of sliding under it.
+                                bottom = 8.dp
                             )
                         )
                     }

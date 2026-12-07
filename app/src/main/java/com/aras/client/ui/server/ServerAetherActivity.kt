@@ -157,7 +157,7 @@ class ServerAetherActivity : BaseServerActivity() {
                     ) { fingerprintEntries.first() },
                     options = fingerprintEntries,
                     onValueChange = { picked ->
-                        fingerprintValues.indexOf(picked).takeIf { it >= 0 }
+                        fingerprintEntries.indexOf(picked).takeIf { it >= 0 }
                             ?.let { uiState.aetherFingerprint = fingerprintValues[it] }
                     },
                 )
@@ -248,6 +248,15 @@ class ServerAetherActivity : BaseServerActivity() {
             AetherCarriersSection(uiState)
 
             AetherIdentitySection(uiState, scope)
+        }
+    }
+
+    /** The tunnel path names an Aether profile that the user left nameless. */
+    override val remarksRequired: Boolean get() = false
+
+    override fun nameProfile(state: ServerUiState, config: ProfileItem) {
+        if (config.remarks.isBlank()) {
+            config.remarks = uniqueRemarks(AetherFmt.defaultRemarks(config))
         }
     }
 
@@ -640,6 +649,12 @@ class ServerAetherActivity : BaseServerActivity() {
                                     state.port = profile.serverPort.orEmpty()
                                     state.aetherWiwOuter = profile.aetherWiwOuter.orEmpty()
                                     state.aetherWiwInner = profile.aetherWiwInner.orEmpty()
+                                    // A scan names a nameless profile the way a save
+                                    // would, so the card and the editor agree even
+                                    // before the profile is saved.
+                                    if (state.remarks.isBlank()) {
+                                        state.remarks = uniqueRemarks(AetherFmt.defaultRemarks(profile))
+                                    }
                                 }
                             }
                         }

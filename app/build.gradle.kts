@@ -20,8 +20,8 @@ android {
         applicationId = "com.aras.client"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1890
-        versionName = "1.0.3"
+        versionCode = 1910
+        versionName = "1.0.4"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         // One installable APK for boxes whose Android firmware may be 32- or 64-bit.
@@ -154,9 +154,23 @@ androidComponents {
     }
 }
 
+// Release CI rebuilds Xray; the Git AAR contains older native code. Generate the
+// verified release core outside Git so updates do not upload another large binary.
+val teslaCoreAar = layout.buildDirectory.file("upstream/aras-core.aar")
+val prepareTeslaUpstreamCore by tasks.registering(Exec::class) {
+    inputs.file(rootProject.file("upstream.json"))
+    inputs.file(rootProject.file("tools/sync-upstream-core.py"))
+    inputs.file(file("libs/aras-core.aar"))
+    outputs.file(teslaCoreAar)
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    commandLine(python, rootProject.file("tools/sync-upstream-core.py").absolutePath)
+}
+
 dependencies {
     // Core Libraries
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"),
+        "exclude" to listOf("aras-core.aar"))))
+    implementation(files(teslaCoreAar).builtBy(prepareTeslaUpstreamCore))
 
     // AndroidX Core Libraries
     implementation(libs.androidx.core.ktx)

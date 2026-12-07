@@ -24,6 +24,7 @@ import com.aras.client.AngApplication
 import com.aras.client.AppConfig
 import com.aras.client.R
 import com.aras.client.core.LauncherManager
+import com.aras.client.core.IkeV2Manager
 import com.aras.client.dto.entities.ProfileItem
 import com.aras.client.enums.EConfigType
 import com.aras.client.enums.PermissionType
@@ -53,6 +54,7 @@ import com.aras.client.ui.server.ServerAnytlsActivity
 import com.aras.client.ui.server.ServerCustomConfigActivity
 import com.aras.client.ui.server.ServerGroupActivity
 import com.aras.client.ui.server.ServerHttpActivity
+import com.aras.client.ui.server.ServerIkev2Activity
 import com.aras.client.ui.server.ServerHysteria2Activity
 import com.aras.client.ui.server.ServerProxyChainActivity
 import com.aras.client.ui.server.ServerPsiphonActivity
@@ -64,6 +66,7 @@ import com.aras.client.ui.server.ServerVlessActivity
 import com.aras.client.ui.server.ServerVmessActivity
 import com.aras.client.ui.server.ServerWireguardActivity
 import com.aras.client.ui.settings.SettingsActivity
+import com.aras.client.ui.settings.ThemeActivity
 import com.aras.client.ui.subscription.SubSettingActivity
 import com.aras.client.ui.subscription.SubscriptionEditorResult
 import com.aras.client.ui.userasset.UserAssetActivity
@@ -183,9 +186,9 @@ class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
-        var showOnboarding by remember {
-            mutableStateOf(!MmkvManager.decodeSettingsBool(AppConfig.PREF_ONBOARDING_DONE, false))
-        }
+        // No first-run questions: the defaults (auto sort on, auto connect off,
+        // ping chips on, traffic/expiry/announcement on, Free subs on) already
+        // match them, and every toggle lives in Settings for changing later.
         var showQuickSettingsInfo by remember {
             mutableStateOf(
                 !MmkvManager.decodeSettingsBool(
@@ -196,33 +199,7 @@ class MainActivity : HelperBaseComponentActivity() {
         }
         val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
 
-        if (showOnboarding && !AppConfig.SINGLE_PROFILE_MODE) {
-            FirstRunSetupDialog(
-                onDismiss = {
-                    MmkvManager.encodeSettings(AppConfig.PREF_ONBOARDING_DONE, true)
-                    showOnboarding = false
-                }
-            )
-        }
-        // The Free-group question for users whose onboarding already ran before it
-        // existed; fresh installs answer it inside the onboarding checkboxes above.
-        var showFreeSubAsk by remember {
-            mutableStateOf(
-                MmkvManager.decodeSettingsBool(AppConfig.PREF_ONBOARDING_DONE, false) &&
-                    !MmkvManager.decodeSettingsBool(AppConfig.PREF_FREE_SUB_ASKED, false)
-            )
-        }
-        if (showFreeSubAsk && !AppConfig.SINGLE_PROFILE_MODE) {
-            FreeSubAskDialog { showFreeSub ->
-                MmkvManager.encodeSettings(AppConfig.PREF_SHOW_FREE_SUB, showFreeSub)
-                MmkvManager.encodeSettings(AppConfig.PREF_FREE_SUB_ASKED, true)
-                showFreeSubAsk = false
-                // The tabs read the setting through setupGroupTab, so the answer
-                // takes effect the moment the dialog closes.
-                mainViewModel.setupGroupTab(forceRefresh = true)
-            }
-        }
-        if (!showOnboarding && showQuickSettingsInfo && !AppConfig.SINGLE_PROFILE_MODE) {
+        if (showQuickSettingsInfo && !AppConfig.SINGLE_PROFILE_MODE) {
             val dismissQuickSettingsInfo = {
                 MmkvManager.encodeSettings(
                     AppConfig.PREF_QUICK_SETTINGS_TILES_INFO_SHOWN,
@@ -433,6 +410,7 @@ class MainActivity : HelperBaseComponentActivity() {
             MainDestination.Routing -> Intent(this, RoutingSettingActivity::class.java)
             MainDestination.UserAssets -> Intent(this, UserAssetActivity::class.java)
             MainDestination.Settings -> Intent(this, SettingsActivity::class.java)
+            MainDestination.Theme -> Intent(this, ThemeActivity::class.java)
             MainDestination.Logcat -> Intent(this, LogcatActivity::class.java)
             MainDestination.CheckUpdate -> Intent(this, CheckUpdateActivity::class.java)
             MainDestination.BackupRestore -> Intent(this, BackupActivity::class.java)
@@ -460,12 +438,49 @@ class MainActivity : HelperBaseComponentActivity() {
     }
 
     private fun requestServiceStart() {
+        // IKEv2 goes through the platform engine: it needs its own consent flow first.
+        if (isIkeV2Selected()) {
+            startIkeV2FromUi()
+            return
+        }
         if (!SettingsManager.isVpnMode()) {
             startXray()
             return
         }
         val intent = VpnService.prepare(this)
         if (intent == null) startXray() else requestVpnPermission.launch(intent)
+    }
+
+    private val requestIkeV2Consent =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK && LauncherManager.startService(this)) {
+                mainViewModel.onConnectRequested()
+            }
+        }
+
+    private fun isIkeV2Selected(): Boolean {
+        val guid = mainViewModel.uiState.value.selectedGuid ?: return false
+        val config = MmkvManager.decodeServerConfig(guid) ?: return false
+        return config.configType == EConfigType.IKEV2
+    }
+
+    private fun startIkeV2FromUi() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            toast(R.string.toast_ikev2_requires_android10)
+            return
+        }
+        if (!SettingsManager.isVpnMode()) {
+            toast(R.string.toast_ikev2_vpn_mode_required)
+            return
+        }
+        val guid = mainViewModel.uiState.value.selectedGuid ?: return
+        val config = MmkvManager.decodeServerConfig(guid) ?: return
+        val consent = IkeV2Manager.provisionIntent(this, config)
+        if (consent != null) {
+            requestIkeV2Consent.launch(consent)
+            return
+        }
+        if (LauncherManager.startService(this)) mainViewModel.onConnectRequested()
     }
 
     private fun handleLayoutTestClick() {
@@ -507,6 +522,7 @@ class MainActivity : HelperBaseComponentActivity() {
             EConfigType.MIERU.value -> Intent(this, ServerMieruActivity::class.java)
             EConfigType.PSIPHON.value -> Intent(this, ServerPsiphonActivity::class.java)
             EConfigType.TOR.value -> Intent(this, ServerTorActivity::class.java)
+            EConfigType.IKEV2.value -> Intent(this, ServerIkev2Activity::class.java)
             else -> Intent(this, ServerHttpActivity::class.java).apply {
                 putExtra("createConfigType", createConfigType)
             }
@@ -685,6 +701,7 @@ class MainActivity : HelperBaseComponentActivity() {
             EConfigType.MIERU -> ServerMieruActivity::class.java
             EConfigType.PSIPHON -> ServerPsiphonActivity::class.java
             EConfigType.TOR -> ServerTorActivity::class.java
+            EConfigType.IKEV2 -> ServerIkev2Activity::class.java
             else -> ServerHttpActivity::class.java
         }
         val intent = Intent(this, activityClass).apply {

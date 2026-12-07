@@ -1,0 +1,30 @@
+{
+  "upstream": {
+    "repository": "https://github.com/ArasTey/ArasClient",
+    "tag": "v1.9.0",
+    "commit": "1b7664df49c9923a41877073c3cfba37d282e300"
+  },
+  "tesla_ui_baseline": "d006f17",
+  "preserved_files": {
+    "app/src/main/java/com/aras/client/ui/main/TeslaMainScreen.kt": "5b79d0d8de3d588159f23105c117cf967a1c602db5753a4ebb799e302ff990dc",
+    "app/src/main/java/com/aras/client/util/ConnectionStatsManager.kt": "10beba32b317c411413c5760b622e2b30066b4cee92c6f499cbfd8a8b6794fe3"
+  },
+  "core": {
+    "repository": "ArasTey/xray-core",
+    "ref": "aras-core-26.11.21",
+    "commit": "4040442cb483d6d563f6e3cbb2113f9fce346ad0",
+    "bindings_commit": "33f200abc13762b5c79a11597f2273fdef1d21e7",
+    "native_sha256": {
+      "jni/armeabi-v7a/libgojni.so": "9b3f44900668e8eac40ac293c5efd1a9d8c7e05e3575aef303aa82d12a544235",
+      "jni/arm64-v8a/libgojni.so": "7b9fa44fcf4d6c9a9870fb534ad5f4aef674e5916511b517f7f4ea8ff0c16a5c",
+      "jni/x86/libgojni.so": "cbef5aed21a95d76b5b94411751c27c002588638b3952d2ebfc3da8554e4ecd3",
+      "jni/x86_64/libgojni.so": "becff50aa99c1a80fe2966e0f8c43b8d89053dbc1158564bfcad313475882270"
+    },
+    "aar_sha256": "88c1144c53ec75bf6305402adc480adf8833aece1624ba578dc403e426fb3b3e",
+    "bindings_aar_sha256": "db1272a864b4224d2c505c1555ef9f25f1c402a0f840d2495e77644658cf2d56"
+  },
+  "release_apk": {
+    "url": "https://github.com/ArasTey/ArasClient/releases/download/v1.9.0/ArasClient_1.9.0_universal.apk",
+    "sha256": "739af586464c73cdc8e545a3161c8dae344b10c983ab042119da68dfe115fdd9"
+  }
+}

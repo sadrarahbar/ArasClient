@@ -24,6 +24,7 @@ import com.aras.client.fmt.AmneziawgFmt
 import com.aras.client.fmt.AnytlsFmt
 import com.aras.client.fmt.AetherFmt
 import com.aras.client.fmt.CarrierFmt
+import com.aras.client.fmt.Ikev2Fmt
 import com.aras.client.fmt.MieruFmt
 import com.aras.client.fmt.MasqueFmt
 import com.aras.client.fmt.VlessFmt
@@ -77,6 +78,7 @@ object AngConfigManager {
             EConfigType.MIERU.protocolScheme to MieruFmt::parse,
             EConfigType.PSIPHON.protocolScheme to CarrierFmt::parse,
             EConfigType.TOR.protocolScheme to CarrierFmt::parse,
+            EConfigType.IKEV2.protocolScheme to Ikev2Fmt::parse,
             EConfigType.AMNEZIAWG.protocolScheme to AmneziawgFmt::parse,
             AppConfig.ARASFMTS to ArasFmt::parse
         )
@@ -231,6 +233,7 @@ object AngConfigManager {
                 EConfigType.AETHER -> AetherFmt.toUri(config)
                 EConfigType.MIERU -> MieruFmt.toUri(config)
                 EConfigType.PSIPHON, EConfigType.TOR -> CarrierFmt.toUri(config)
+                EConfigType.IKEV2 -> Ikev2Fmt.toUri(config)
                 EConfigType.AMNEZIAWG -> AmneziawgFmt.toUri(config)
                 else -> {}
             }
@@ -265,6 +268,7 @@ object AngConfigManager {
             if (count <= 0) {
                 count = parseBatchConfig(server, subid, append)
             }
+            var minCore: String? = null
             if (count <= 0) {
                 // Subscriptions routinely base64-wrap their payload; the raw text
                 // was already tried, so the decoded copy gets the custom-config pass.
@@ -272,6 +276,9 @@ object AngConfigManager {
             }
             if (count <= 0) {
                 count = parseCustomConfigServer(server, subid, append)
+            }
+            if (count > 0) {
+                minCore = CustomFmt.minCoreVersionRequired(server)
             }
             if (count <= 0 && server != null && server.contains("[Interface]") && server.contains("[Peer]")) {
                 count = parseCustomConfigServer(
@@ -285,7 +292,7 @@ object AngConfigManager {
             if (newSubIds.isEmpty()) {
                 newSubIds = parseBatchSubscription(Utils.decode(server))
             }
-            BatchImportResult(configCount = if (AppConfig.SINGLE_PROFILE_MODE) count.coerceAtMost(1) else count, newSubscriptionIds = newSubIds)
+            BatchImportResult(configCount = if (AppConfig.SINGLE_PROFILE_MODE) count.coerceAtMost(1) else count, newSubscriptionIds = newSubIds, minCoreVersion = minCore)
         } catch (e: ProfileStorageException) {
             LogUtil.e(AppConfig.TAG, "Failed to store imported profiles", e)
             BatchImportResult()
@@ -339,14 +346,23 @@ object AngConfigManager {
 
             // Parse all configs first (no I/O during parsing)
             val configs = mutableListOf<ProfileItem>()
+            var skipped = 0
             val links = when {
-                isClashYaml -> com.aras.client.fmt.ClashYamlFmt.toLinks(servers)
+                isClashYaml -> com.aras.client.fmt.ClashYamlFmt.toLinks(servers).also {
+                    skipped = it.skipped
+                }.links
                 isSingboxJson -> com.aras.client.fmt.SingboxFmt.toLinks(servers)
                 else ->
                 servers.lineSequence()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
                     .toList()
+            }
+            if (skipped > 0) {
+                LogUtil.w(
+                    AppConfig.TAG,
+                    "Subscription import skipped $skipped proxies the core cannot dial"
+                )
             }
             links.distinct()
                 .let { if (AppConfig.SINGLE_PROFILE_MODE) it else it.reversed() }
@@ -687,7 +703,8 @@ object AngConfigManager {
                 LogUtil.i(AppConfig.TAG, "Subscription updated: ${latest.remarks}, $count configs")
                 return SubscriptionUpdateResult(
                     configCount = count,
-                    successCount = 1
+                    successCount = 1,
+                    minCoreVersion = CustomFmt.minCoreVersionRequired(configText)
                 )
             } else {
                 // Got response but no valid configs parsed
