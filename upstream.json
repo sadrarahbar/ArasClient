@@ -20,8 +20,13 @@
       "jni/x86/libgojni.so": "cbef5aed21a95d76b5b94411751c27c002588638b3952d2ebfc3da8554e4ecd3",
       "jni/x86_64/libgojni.so": "becff50aa99c1a80fe2966e0f8c43b8d89053dbc1158564bfcad313475882270"
     },
-    "aar_sha256": "88c1144c53ec75bf6305402adc480adf8833aece1624ba578dc403e426fb3b3e",
-    "bindings_aar_sha256": "db1272a864b4224d2c505c1555ef9f25f1c402a0f840d2495e77644658cf2d56"
+    "aar_sha256": "4851d47e5151ece2a4fb8d94f7fc860aa1b857807eb37eaeda36fcd4aa21e66d",
+    "bindings_aar_sha256": "db1272a864b4224d2c505c1555ef9f25f1c402a0f840d2495e77644658cf2d56",
+    "asset_sha256": {
+      "assets/geoip-only-cn-private.dat": "f41eec41a76863de25c15948438d223e9a034e8c428a27c67398da2f809aa7b1",
+      "assets/geoip.dat": "a03d84225badee0956766f154873edabcb30664082d301b783ad36161f9e63de",
+      "assets/geosite.dat": "0522f6f4dbcdab30734e961cd36fc8998151a3b610e7eddb443e8409eafe5565"
+    }
   },
   "release_apk": {
     "url": "https://github.com/ArasTey/ArasClient/releases/download/v1.9.0/ArasClient_1.9.0_universal.apk",
