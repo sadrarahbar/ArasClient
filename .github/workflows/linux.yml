@@ -24,6 +24,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Qt system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libopengl0 libxkbcommon0 libxcb-cursor0
+      - uses: actions/cache@v4
+        with:
+          path: linux/cores
+          key: linux-native-${{ hashFiles('linux/upstream.json', 'linux/core-checksums.json', 'linux/build_xray.py') }}
       - name: Install build dependencies
         run: |
           python -m venv linux/.venv
