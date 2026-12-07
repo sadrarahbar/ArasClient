@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import subprocess
 import shutil
 import tarfile
 import urllib.request
@@ -54,10 +55,10 @@ def main():
             for name in ['aether', 'psiphon-tunnel-core']:
                 member = next(x for x in z.getmembers() if x.isfile() and Path(x.name).name == name)
                 install(name, z.extractfile(member).read())
-    if any(missing(n) for n in ['xray','geoip.dat','geosite.dat']):
+    if any(missing(n) for n in ['geoip.dat','geosite.dat']):
         archive = fetch('https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-64.zip','xray-v26.3.27.zip')
         with zipfile.ZipFile(archive) as z:
-            for name in ['xray','geoip.dat','geosite.dat']: install(name, z.read(name))
+            for name in ['geoip.dat','geosite.dat']: install(name, z.read(name))
     if missing('sing-box'):
         archive = fetch('https://github.com/MatsuriDayo/nekoray/releases/download/4.0.1/nekoray-4.0.1-2024-12-12-linux64.zip','nekoray-v4.0.1.zip')
         with zipfile.ZipFile(archive) as z:
@@ -68,6 +69,8 @@ def main():
         install('psiphon-servers.txt',json.loads(zlib.decompress(asset.read_bytes()))['data'].encode())
     for name in PINNED:
         if missing(name): raise SystemExit('Invalid core resource: ' + name)
+    import sys
+    subprocess.run([sys.executable,str(ROOT/'build_xray.py'),'--target','linux'],check=True)
     print('All native cores verified.')
 
 if __name__ == '__main__': main()

@@ -1,0 +1,52 @@
+name: Tesla VPN Linux
+on:
+  push:
+    branches: [Linux-Client]
+    paths: ['linux/**', 'app/src/main/assets/psiphon_servers.dat', '.github/workflows/linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: |
+          python -m venv linux/.venv
+          linux/.venv/bin/python -m pip install -r linux/requirements.txt 'PyQt6==6.10.2' 'PyQt6-Qt6==6.10.2'
+      - name: Verify native resources and build pinned upstream Xray
+        run: linux/.venv/bin/python linux/prepare_cores.py
+      - name: Unit and native Linux tests
+        run: linux/.venv/bin/python -m unittest discover -s linux/tests -v
+      - name: Build Linux package
+        run: linux/build.sh
+      - name: Check packaged UI and core provenance
+        run: |
+          XDG_CONFIG_HOME="$RUNNER_TEMP/tesla-smoke" artifacts/linux/TeslaVpn/TeslaVpn --screenshot "$RUNNER_TEMP/tesla.png"
+          test -s "$RUNNER_TEMP/tesla.png"
+          artifacts/linux/TeslaVpn/_internal/cores/xray version
+          cp linux/cores/xray-build.json artifacts/linux/xray-build.json
+          sha256sum artifacts/linux/*.tar.gz > artifacts/linux/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeslaVpn-Linux-x64
+          path: |
+            artifacts/linux/*.tar.gz
+            artifacts/linux/SHA256SUMS
+            artifacts/linux/xray-build.json
+          if-no-files-found: error
+          retention-days: 30
